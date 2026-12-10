@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CA Sign Desk</title>
+<meta name="claude:search" content="A PDF signing desk for chartered accountants: sign financial statements, audit reports and certificates with a visible CA stamp (firm, FRN, signature, seal, UDIN) and a PKCS#7 digital signature from a .pfx certificate, all in the browser. Also builds net worth, turnover and general certificates from forms. Three-panel layout with a live PDF preview and a draggable stamp.">
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<!-- Login -->
+<section id="auth" class="auth hidden">
+  <div class="auth-card">
+    <div class="brand"><span class="logo">✒</span> CA Sign Desk</div>
+    <p class="muted">Sign financial statements, reports and certificates. Files and certificates stay on this device.</p>
+    <form id="authForm">
+      <label>Email <input type="email" id="authEmail" required autocomplete="username"></label>
+      <label id="pwWrap">Password <input type="password" id="authPw" required minlength="8" autocomplete="current-password"></label>
+      <button class="btn primary" id="authBtn" type="submit">Log in</button>
+      <div class="auth-links">
+        <a href="#" id="toggleSignup">Create account</a>
+        <a href="#" id="forgotPw">Forgot password?</a>
+      </div>
+      <p id="authMsg" class="msg"></p>
+    </form>
+    <form id="newPwForm" class="hidden">
+      <label>New password <input type="password" id="newPw" required minlength="8" autocomplete="new-password"></label>
+      <button class="btn primary" type="submit">Set password</button>
+      <p id="newPwMsg" class="msg"></p>
+    </form>
+  </div>
+</section>
+
+<!-- App -->
+<div id="app" class="hidden">
+  <header class="topbar">
+    <div class="brand"><span class="logo">✒</span> CA Sign Desk</div>
+    <nav class="tabs">
+      <button data-tab="sign" class="tab active">Sign PDF</button>
+      <button data-tab="create" class="tab">Create Certificate</button>
+      <button data-tab="settings" class="tab">Settings</button>
+    </nav>
+    <div class="user"><span id="userEmail"></span><button class="btn ghost sm" id="logout">Log out</button></div>
+  </header>
+
+  <main class="layout">
+    <!-- Left: controls -->
+    <aside class="panel" id="leftPanel">
+      <!-- SIGN TAB -->
+      <div class="tabpane" data-pane="sign">
+        <h3>1. Choose PDF(s)</h3>
+        <label class="drop" id="drop">
+          <input type="file" id="pdfInput" accept="application/pdf" multiple hidden>
+          <span>Drop PDFs here or <u>browse</u></span>
+          <small>Financial statements, audit reports, certificates, any PDF</small>
+        </label>
+        <ul id="fileList" class="filelist"></ul>
+
+        <h3>2. Document details</h3>
+        <label>Document type
+          <select id="docType">
+            <option value="Financial Statements">Financial Statements</option>
+            <option value="Audit Report">Audit Report</option>
+            <option value="Certificate">Certificate</option>
+            <option value="Report">Other Report</option>
+            <option value="Document">Any document</option>
+          </select>
+        </label>
+        <div class="row2">
+          <label>UDIN <input id="udin" maxlength="18" placeholder="18-character UDIN"></label>
+          <label>Date <input type="date" id="signDate"></label>
+        </div>
+        <label>Place stamp on
+          <select id="pagesMode">
+            <option value="last">Last page only</option>
+            <option value="all">Every page</option>
+            <option value="first">First page only</option>
+            <option value="current">Page shown in preview</option>
+            <option value="list">Specific pages…</option>
+          </select>
+        </label>
+        <label id="pageListWrap" class="hidden">Pages (e.g. 1,3,5-7) <input id="pageList" placeholder="1,3,5-7"></label>
+        <label>Stamp size
+          <input type="range" id="scale" min="0.7" max="1.4" step="0.05" value="1">
+        </label>
+        <p class="hint">Drag the blue box in the preview to position the stamp.</p>
+      </div>
+
+      <!-- CREATE TAB -->
+      <div class="tabpane hidden" data-pane="create">
+        <h3>Certificate template</h3>
+        <select id="tplSelect"></select>
+        <form id="tplForm" class="tplform"></form>
+        <div class="row2">
+          <label>UDIN <input id="udinC" maxlength="18" placeholder="18-character UDIN"></label>
+          <label>Date <input type="date" id="signDateC"></label>
+        </div>
+        <button class="btn" id="previewCert" type="button">Generate preview</button>
+      </div>
+
+      <!-- SETTINGS TAB -->
+      <div class="tabpane hidden" data-pane="settings">
+        <h3>Firm &amp; signatory</h3>
+        <p class="hint">Saved only in this browser.</p>
+        <form id="profileForm">
+          <label>Firm name <input name="firm" placeholder="ABC &amp; Co"></label>
+          <div class="row2">
+            <label>FRN <input name="frn" placeholder="012345S"></label>
+            <label>Place <input name="place" placeholder="Chennai"></label>
+          </div>
+          <label>Signatory name <input name="name" placeholder="CA. Full Name"></label>
+          <div class="row2">
+            <label>Designation
+              <select name="designation"><option>Partner</option><option>Proprietor</option></select>
+            </label>
+            <label>Membership No. <input name="mno" placeholder="123456"></label>
+          </div>
+          <label>Office address (letterhead) <input name="address"></label>
+          <div class="row2">
+            <label>Phone <input name="phone"></label>
+            <label>Email <input name="email"></label>
+          </div>
+          <label class="check"><input type="checkbox" name="showDigitalLine" checked> Show "Digitally signed by …" text in stamp</label>
+        </form>
+        <h3>Signature &amp; seal images</h3>
+        <div class="imgpick">
+          <div>
+            <div class="imgbox" id="sigPreview">No signature image</div>
+            <label class="btn sm">Upload signature<input type="file" id="sigInput" accept="image/png,image/jpeg" hidden></label>
+            <button class="btn ghost sm" id="sigClear" type="button">Remove</button>
+          </div>
+          <div>
+            <div class="imgbox round" id="sealPreview">No seal</div>
+            <label class="btn sm">Upload seal<input type="file" id="sealInput" accept="image/png,image/jpeg" hidden></label>
+            <button class="btn ghost sm" id="sealClear" type="button">Remove</button>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="removeWhite" checked> Make white background transparent on upload</label>
+      </div>
+    </aside>
+
+    <!-- Center: preview -->
+    <section class="preview">
+      <div class="pv-toolbar">
+        <button class="btn ghost sm" id="prevPage">◀</button>
+        <span id="pageInfo">No document</span>
+        <button class="btn ghost sm" id="nextPage">▶</button>
+      </div>
+      <div class="pv-stage" id="stage">
+        <div class="empty" id="emptyState">Choose a PDF or generate a certificate to see the preview here.</div>
+        <div class="pagewrap hidden" id="pageWrap">
+          <canvas id="pdfCanvas"></canvas>
+          <div class="stampbox" id="stampBox"><div class="stamp-inner" id="stampInner"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: certificate + action -->
+    <aside class="panel right">
+      <h3>Digital signature certificate</h3>
+      <div id="certStatus" class="cert none">No certificate loaded</div>
+      <label class="btn sm block">Choose .pfx / .p12 file<input type="file" id="pfxInput" accept=".pfx,.p12,application/x-pkcs12" hidden></label>
+      <label>Certificate password <input type="password" id="pfxPw" autocomplete="off"></label>
+      <button class="btn block" id="loadCert" type="button">Unlock certificate</button>
+      <button class="btn ghost block hidden" id="demoCert" type="button">Try with a demo certificate</button>
+      <label class="check"><input type="checkbox" id="rememberPfx"> Remember certificate file on this device (password is never saved)</label>
+      <p class="hint">Your certificate and password are used only inside this browser. Nothing is uploaded.</p>
+      <hr>
+      <label class="check"><input type="checkbox" id="visibleOnly"> Visible stamp only (no digital signature)</label>
+      <button class="btn primary block big" id="signBtn" type="button">Sign &amp; download PDF</button>
+      <p id="signMsg" class="msg"></p>
+      <ul id="results" class="results"></ul>
+    </aside>
+  </main>
+</div>
+<div id="dlg" class="dlg hidden" role="dialog" aria-modal="true">
+  <div class="dlg-card"><p id="dlgText"></p><div class="dlg-btns"><button class="btn" id="dlgNo" type="button">Cancel</button><button class="btn primary" id="dlgOk" type="button">Continue</button></div></div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
