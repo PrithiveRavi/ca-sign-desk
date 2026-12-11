@@ -8,6 +8,10 @@ signature, and gives back the signed PDF. No signed data is stored anywhere.
 - Signature: visible image block **and** cryptographic signature (adbe.pkcs7.detached, SHA-256).
 - Content: both (sign uploaded PDFs, and generate certificates from templates).
 - Hosting: Cloudflare, with Supabase Auth login. **No storage of signed documents.**
+- Settings are stored **online in Supabase**, private to the login: signatory details + signature
+  image, and **2 firms** (more can be added), each with its own name, FRN, designation, address,
+  seal image and **letterhead PDF**. Same signatory for both firms. One letterhead per firm; choosing
+  the firm picks its letterhead.
 - Users: one signatory only.
 - Signing happens **in the browser**: the .pfx, its password and the PDFs never reach a server.
 - Signature block layout: standard CA block (For <Firm> / Chartered Accountants / FRN / signature
@@ -24,9 +28,19 @@ signature, and gives back the signed PDF. No signed data is stored anywhere.
   signature placeholder (ByteRange plus a 16 KB Contents field), then signs the byte ranges with CMS.
   `verifyPdfSignature()` is a structural self-check. `blockGeometry()` is shared with the on-screen preview.
 - `src/templates.js`: Net Worth, Turnover and General certificate generators (A4, letterhead,
-  Indian number format, amount in words). Each returns `{bytes, placement}`.
+  Indian number format, amount in words). Each returns `{bytes, placement}`. `build(profile, data, letterhead)`:
+  with a letterhead `{bytes, topMm, bottomMm}`, page 1 of that PDF is drawn as the background of every
+  page and text runs between the two margins; without one, a typed heading is drawn.
 - `src/app.js`: UI (Sign PDF / Create Certificate / Settings tabs, pdf.js preview, draggable
   stamp, Supabase login). `__PREVIEW__` build flag: login off plus a "demo certificate" button.
+- `src/store.js`: settings storage. Real app: table `public.ca_settings` (one row per user, `data` jsonb,
+  RLS = own row only) and private bucket `letterheads` (path `<user_id>/<firm_id>.pdf`, PDF only, 10 MB,
+  RLS = own folder only). Keeps a localStorage cache (`casd.settings`, cleared on logout). On first
+  login with no server row it uploads the old one-firm browser data (`casd.profile`, `casd.sigImg`,
+  `casd.sealImg`) as firm 1. Preview build: everything in localStorage.
+  Settings shape: `{ me:{name,mno,place,showDigitalLine}, sigImg, firms:[{id,firm,frn,designation,address,
+  phone,email,sealImg,letterhead:{path,name,info,topMm,bottomMm}}], activeFirm }`. In app.js, `profile`,
+  `sigImg` and `sealImg` are derived from it for the active firm (`recompute()`).
 - `src/config.js`: Supabase URL and publishable key (project ref `vgyxalpccuzlwbnhvblh`).
 - `public/`: index.html and app.css. `build.mjs` bundles with esbuild into `dist/` (real app) and
   `preview/` (demo build). The pdf.js worker is copied as `pdf.worker.min.js` (a .js extension, so
@@ -57,7 +71,14 @@ It was built from `preview/`.
   turned off new sign-ups. In the dashboard the project shows by name, not ref; give the user direct
   links such as `https://supabase.com/dashboard/project/vgyxalpccuzlwbnhvblh/auth/url-configuration`.
 
+- Supabase migration `ca_settings_and_letterheads` applied (table, RLS, bucket, storage policies). RLS was
+  checked by SQL impersonation: own row/file visible; another user and anon see nothing.
+
 ## Next steps
+0. Firms + letterheads feature: built and tested on branch `claude/firms-letterheads` (preview build in
+   Playwright, signatures valid with pdfsig). The online (Supabase) code path could not be exercised
+   from the session because its network blocks supabase.co; the user should check it after merge.
+   The user has not yet sent their 2 real letterhead PDFs; they upload them in Settings.
 1. The user should test the live site end to end (login, Settings, sign a PDF, check in Adobe Reader).
    This session's network could not reach the site, so it was not checked from here.
 2. Find out the user's DSC type. They were not sure. Most Indian Class 3 DSCs since 2021 are on USB

@@ -5,6 +5,7 @@ import { BLOCK_H } from './signer.js';
 
 const A4 = [595.28, 841.89];
 const M = 56; // margin
+const MM = 72 / 25.4; // points per mm
 
 // ---------- Indian number formatting / words ----------
 export function inr(n) {
@@ -44,14 +45,23 @@ export function rupeesInWords(v) {
 
 // ---------- layout helper ----------
 class Writer {
-  constructor(doc, fonts, profile) {
-    this.doc = doc; this.f = fonts; this.profile = profile;
+  // lh: optional {page: embedded letterhead page, topMm, bottomMm}
+  constructor(doc, fonts, profile, lh) {
+    this.doc = doc; this.f = fonts; this.profile = profile; this.lh = lh || null;
+    this.bottom = this.lh ? Math.max(8, Number(this.lh.bottomMm) || 0) * MM : M + 20;
     this.newPage();
   }
   newPage() {
     this.page = this.doc.addPage(A4);
-    this.y = A4[1] - M;
-    this.letterhead();
+    if (this.lh) {
+      const bg = this.lh.page, k = Math.min(A4[0] / bg.width, A4[1] / bg.height);
+      const w = bg.width * k, h = bg.height * k;
+      this.page.drawPage(bg, { x: (A4[0] - w) / 2, y: (A4[1] - h) / 2, width: w, height: h });
+      this.y = A4[1] - Math.max(8, Number(this.lh.topMm) || 0) * MM;
+    } else {
+      this.y = A4[1] - M;
+      this.letterhead();
+    }
   }
   letterhead() {
     const p = this.profile, pg = this.page, W = A4[0];
@@ -75,7 +85,7 @@ class Writer {
     pg.drawLine({ start: { x: M, y: this.y }, end: { x: W - M, y: this.y }, thickness: 1.2, color: navy });
     this.y -= 22;
   }
-  ensure(h) { if (this.y - h < M + 20) this.newPage(); }
+  ensure(h) { if (this.y - h < this.bottom) this.newPage(); }
   wrap(text, font, size, width) {
     const out = [];
     for (const para of String(text).split('\n')) {
@@ -150,7 +160,7 @@ class Writer {
   // reserve room for the CA block on the right; returns placement for signer
   signatureSpace() {
     const need = BLOCK_H + 10;
-    if (this.y - need < M - 10) this.newPage();
+    if (this.y - need < (this.lh ? this.bottom : M - 10)) this.newPage();
     const idx = this.doc.getPageCount() - 1;
     const yTop = this.y - 4;
     // left side: Place/Date are inside the CA block itself
@@ -158,10 +168,27 @@ class Writer {
   }
 }
 
-async function makeWriter(profile) {
+// letterhead: optional {bytes (PDF), topMm, bottomMm}; page 1 of the PDF is the background of every page.
+async function makeWriter(profile, letterhead) {
   const doc = await PDFDocument.create();
   const fonts = { r: await doc.embedFont(StandardFonts.TimesRoman), b: await doc.embedFont(StandardFonts.TimesRomanBold) };
-  return new Writer(doc, fonts, profile);
+  let lh = null;
+  if (letterhead && letterhead.bytes) {
+    const [page] = await doc.embedPdf(letterhead.bytes, [0]);
+    lh = { page, topMm: letterhead.topMm, bottomMm: letterhead.bottomMm };
+  }
+  return new Writer(doc, fonts, profile, lh);
+}
+
+// Checks that a letterhead PDF can be used; returns its page count and first-page size in mm.
+export async function checkLetterhead(bytes) {
+  let src;
+  try { src = await PDFDocument.load(bytes); }
+  catch (e) { throw new Error(/encrypt/i.test(e.message) ? 'This letterhead PDF is password-protected. Save an unprotected copy and upload that.' : 'This file could not be read as a PDF.'); }
+  const doc = await PDFDocument.create();
+  await doc.embedPdf(src, [0]);
+  const { width, height } = src.getPage(0).getSize();
+  return { pages: src.getPageCount(), wMm: Math.round(width / MM), hMm: Math.round(height / MM) };
 }
 
 function toDMY(s) { if (!s) return ''; const [y, m, d] = s.split('-'); return d ? `${d}-${m}-${y}` : s; }
@@ -180,8 +207,8 @@ function standardDisclaimer(w, d) {
 export const TEMPLATES = {
   networth: {
     label: 'Net Worth Certificate',
-    async build(profile, d) {
-      const w = await makeWriter(profile);
+    async build(profile, d, letterhead) {
+      const w = await makeWriter(profile, letterhead);
       headerRef(w, d);
       w.title('NET WORTH CERTIFICATE');
       w.para('TO WHOMSOEVER IT MAY CONCERN', { bold: true, align: 'center', gap: 10 });
@@ -209,8 +236,8 @@ export const TEMPLATES = {
   },
   turnover: {
     label: 'Turnover Certificate',
-    async build(profile, d) {
-      const w = await makeWriter(profile);
+    async build(profile, d, letterhead) {
+      const w = await makeWriter(profile, letterhead);
       headerRef(w, d);
       w.title('TURNOVER CERTIFICATE');
       w.para('TO WHOMSOEVER IT MAY CONCERN', { bold: true, align: 'center', gap: 10 });
@@ -230,8 +257,8 @@ export const TEMPLATES = {
   },
   general: {
     label: 'General Certificate / Letter',
-    async build(profile, d) {
-      const w = await makeWriter(profile);
+    async build(profile, d, letterhead) {
+      const w = await makeWriter(profile, letterhead);
       headerRef(w, d);
       if (d.title) w.title(d.title.toUpperCase());
       if (d.toWhom) w.para('TO WHOMSOEVER IT MAY CONCERN', { bold: true, align: 'center', gap: 10 });

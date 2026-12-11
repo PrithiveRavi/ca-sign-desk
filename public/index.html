@@ -12,7 +12,7 @@
 <section id="auth" class="auth hidden">
   <div class="auth-card">
     <div class="brand"><span class="logo">✒</span> CA Sign Desk</div>
-    <p class="muted">Sign financial statements, reports and certificates. Files and certificates stay on this device.</p>
+    <p class="muted">Sign financial statements, reports and certificates. Your PDFs and DSC stay on this device.</p>
     <form id="authForm">
       <label>Email <input type="email" id="authEmail" required autocomplete="username"></label>
       <label id="pwWrap">Password <input type="password" id="authPw" required minlength="8" autocomplete="current-password"></label>
@@ -40,6 +40,7 @@
       <button data-tab="create" class="tab">Create Certificate</button>
       <button data-tab="settings" class="tab">Settings</button>
     </nav>
+    <label class="firmpick">Firm <select id="firmSelect"></select></label>
     <div class="user"><span id="userEmail"></span><button class="btn ghost sm" id="logout">Log out</button></div>
   </header>
 
@@ -100,42 +101,63 @@
 
       <!-- SETTINGS TAB -->
       <div class="tabpane hidden" data-pane="settings">
-        <h3>Firm &amp; signatory</h3>
-        <p class="hint">Saved only in this browser.</p>
-        <form id="profileForm">
-          <label>Firm name <input name="firm" placeholder="ABC &amp; Co"></label>
-          <div class="row2">
-            <label>FRN <input name="frn" placeholder="012345S"></label>
-            <label>Place <input name="place" placeholder="Chennai"></label>
-          </div>
+        <p class="hint" id="saveStatus">Saved to your account. Available on any device you log in from.</p>
+        <h3>Your details</h3>
+        <form id="meForm">
           <label>Signatory name <input name="name" placeholder="CA. Full Name"></label>
           <div class="row2">
-            <label>Designation
-              <select name="designation"><option>Partner</option><option>Proprietor</option></select>
-            </label>
             <label>Membership No. <input name="mno" placeholder="123456"></label>
-          </div>
-          <label>Office address (letterhead) <input name="address"></label>
-          <div class="row2">
-            <label>Phone <input name="phone"></label>
-            <label>Email <input name="email"></label>
+            <label>Place <input name="place" placeholder="Chennai"></label>
           </div>
           <label class="check"><input type="checkbox" name="showDigitalLine" checked> Show "Digitally signed by …" text in stamp</label>
         </form>
-        <h3>Signature &amp; seal images</h3>
-        <div class="imgpick">
+        <div class="imgpick one">
           <div>
             <div class="imgbox" id="sigPreview">No signature image</div>
             <label class="btn sm">Upload signature<input type="file" id="sigInput" accept="image/png,image/jpeg" hidden></label>
             <button class="btn ghost sm" id="sigClear" type="button">Remove</button>
           </div>
+        </div>
+
+        <h3>Firms</h3>
+        <div class="firmtabs" id="firmTabs"></div>
+        <form id="firmForm">
+          <label>Firm name <input name="firm" placeholder="ABC &amp; Co"></label>
+          <div class="row2">
+            <label>FRN <input name="frn" placeholder="012345S"></label>
+            <label>Your designation
+              <select name="designation"><option>Partner</option><option>Proprietor</option></select>
+            </label>
+          </div>
+          <label>Office address <input name="address"></label>
+          <div class="row2">
+            <label>Phone <input name="phone"></label>
+            <label>Email <input name="email"></label>
+          </div>
+        </form>
+        <div class="imgpick one">
           <div>
             <div class="imgbox round" id="sealPreview">No seal</div>
             <label class="btn sm">Upload seal<input type="file" id="sealInput" accept="image/png,image/jpeg" hidden></label>
             <button class="btn ghost sm" id="sealClear" type="button">Remove</button>
           </div>
         </div>
-        <label class="check"><input type="checkbox" id="removeWhite" checked> Make white background transparent on upload</label>
+        <label class="check"><input type="checkbox" id="removeWhite" checked> Make white background transparent on image upload</label>
+
+        <h4>Letterhead for certificates</h4>
+        <div id="lhStatus" class="lhstatus">No letterhead. Certificates use a plain typed heading.</div>
+        <div class="row2 lhbtns">
+          <label class="btn sm">Upload letterhead PDF<input type="file" id="lhInput" accept="application/pdf" hidden></label>
+          <button class="btn ghost sm" id="lhClear" type="button">Remove</button>
+        </div>
+        <div class="row2">
+          <label>Start text below (mm from top) <input type="number" id="lhTop" min="0" max="200" step="1" value="45"></label>
+          <label>Stop text above (mm from bottom) <input type="number" id="lhBottom" min="0" max="150" step="1" value="25"></label>
+        </div>
+        <button class="btn sm" id="lhTest" type="button">Preview with sample text</button>
+        <p class="hint">The first page of the PDF is used as the background of every certificate page.</p>
+        <hr>
+        <button class="btn ghost sm danger" id="firmDelete" type="button">Delete this firm</button>
       </div>
     </aside>
 

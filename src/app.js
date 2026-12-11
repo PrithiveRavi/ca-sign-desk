@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import * as pdfjsLib from 'pdfjs-dist';
 import { signPdf, loadP12, fmtDate, blockGeometry } from './signer.js';
-import { TEMPLATES, inr } from './templates.js';
+import { TEMPLATES, inr, checkLetterhead } from './templates.js';
+import { createStore, blankFirm } from './store.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js';
@@ -39,10 +40,11 @@ function showAuth() { $('#auth').classList.remove('hidden'); $('#app').classList
 function showApp(session) {
   $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#userEmail').textContent = session.user.email;
+  setTimeout(() => loadSettings(session.user.id), 0); // after the module has finished setting up
 }
 
 if (__PREVIEW__) {
-  showApp({ user: { email: 'Preview mode (login is off)' } });
+  showApp({ user: { id: 'preview', email: 'Preview mode (login is off)' } });
   $('#logout').classList.add('hidden');
 } else {
 sb.auth.onAuthStateChange((event, session) => {
@@ -91,7 +93,11 @@ $('#newPwForm').onsubmit = async (e) => {
   $('#newPwForm').classList.add('hidden'); $('#authForm').classList.remove('hidden');
   const { data } = await sb.auth.getSession(); if (data.session) showApp(data.session);
 };
-$('#logout').onclick = async () => { p12 = null; renderCert(); if (sb) await sb.auth.signOut(); };
+$('#logout').onclick = async () => {
+  p12 = null; renderCert();
+  await flushSave();
+  if (sb) { await sb.auth.signOut(); localStorage.removeItem('casd.settings'); store.forget(); loadedFor = null; }
+};
 
 // ======================= TABS =======================
 let activeTab = 'sign';
@@ -104,25 +110,118 @@ $$('.tab').forEach((t) => t.onclick = () => {
   refreshStamp();
 });
 
-// ======================= PROFILE / SETTINGS =======================
-const DEFAULT_PROFILE = { firm: '', frn: '', name: '', designation: 'Partner', mno: '', place: '', address: '', phone: '', email: '', showDigitalLine: true };
-let profile = { ...DEFAULT_PROFILE, ...LS.get('profile', {}) };
-const pf = $('#profileForm');
-for (const [k, v] of Object.entries(profile)) {
-  const el = pf.elements[k]; if (!el) continue;
-  if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
-}
-pf.oninput = pf.onchange = () => {
-  for (const el of pf.elements) if (el.name) profile[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim();
-  LS.set('profile', profile); refreshStamp();
-};
+// ======================= SETTINGS: you, firms, letterheads =======================
+// S = { me:{name,mno,place,showDigitalLine}, sigImg, firms:[{id,firm,frn,designation,address,phone,email,sealImg,letterhead}], activeFirm }
+// `profile`, `sigImg`, `sealImg` are derived from S for the active firm (used by the stamp, signer and templates).
+const store = createStore(sb);
+let S = store.cached() || { me: {}, sigImg: null, firms: [blankFirm(), blankFirm()], activeFirm: null };
+if (!S.activeFirm) S.activeFirm = S.firms[0].id;
+let profile = {}, sigImg = null, sealImg = null;
+let loadedFor = null;
 
-let sigImg = LS.get('sigImg', null), sealImg = LS.get('sealImg', null);
+const firmOf = () => S.firms.find((f) => f.id === S.activeFirm) || S.firms[0];
+const firmLabel = (f, i) => f.firm || `Firm ${i + 1}`;
+function recompute() {
+  const f = firmOf();
+  profile = { ...S.me, firm: f.firm, frn: f.frn, designation: f.designation, address: f.address, phone: f.phone, email: f.email };
+  sigImg = S.sigImg; sealImg = f.sealImg;
+}
+
+// ---- saving (debounced) ----
+let saveTimer = null, savePending = null;
+function setSaveStatus(text, kind = '') { const el = $('#saveStatus'); el.textContent = text; el.className = 'hint ' + kind; }
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  setSaveStatus('Saving…');
+  saveTimer = setTimeout(() => { saveTimer = null; savePending = doSave(); }, 700);
+}
+async function doSave() {
+  try { await store.save(S); setSaveStatus(store.online ? 'Saved to your account ✓' : 'Saved in this browser ✓', 'ok'); }
+  catch (e) { setSaveStatus('Could not save: ' + (e.message || e) + '. Your changes are kept on this computer; they will be saved on the next change.', 'err'); }
+}
+async function flushSave() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; savePending = doSave(); }
+  if (savePending) await savePending;
+}
+window.addEventListener('beforeunload', (e) => { if (saveTimer) { flushSave(); e.preventDefault(); } });
+
+async function loadSettings(userId) {
+  if (loadedFor === userId) return;
+  loadedFor = userId;
+  store.setUser(userId);
+  renderSettings();
+  setSaveStatus('Loading your firms…');
+  try {
+    const { settings, migrated } = await store.load();
+    S = settings; recompute(); renderSettings(); refreshStamp();
+    setSaveStatus(migrated ? 'Your firm details from this browser were copied to your account ✓'
+      : store.online ? 'Saved to your account. Available on any device you log in from.' : 'Preview mode: saved in this browser only.', migrated ? 'ok' : '');
+    if (migrated) ['casd.profile', 'casd.sigImg', 'casd.sealImg'].forEach((k) => localStorage.removeItem(k));
+  } catch (e) {
+    loadedFor = null;
+    setSaveStatus('Could not load your saved firms: ' + (e.message || e) + '. Showing the copy on this computer. Reload the page to try again.', 'err');
+  }
+}
+
+// ---- rendering ----
+function fillForm(form, obj) {
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    const v = obj[el.name];
+    if (el.type === 'checkbox') el.checked = v !== false; else el.value = v ?? '';
+  }
+}
+function renderFirmPickers() {
+  const selEl = $('#firmSelect'); selEl.innerHTML = '';
+  S.firms.forEach((f, i) => selEl.add(new Option(firmLabel(f, i), f.id)));
+  selEl.value = S.activeFirm;
+  const tabs = $('#firmTabs'); tabs.innerHTML = '';
+  S.firms.forEach((f, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = firmLabel(f, i);
+    b.className = f.id === S.activeFirm ? 'active' : '';
+    b.onclick = () => selectFirm(f.id);
+    tabs.appendChild(b);
+  });
+  const add = document.createElement('button'); add.type = 'button'; add.className = 'add'; add.textContent = '+ Add firm';
+  add.onclick = () => { const f = blankFirm(); S.firms.push(f); scheduleSave(); selectFirm(f.id); };
+  tabs.appendChild(add);
+}
 function renderImgs() {
   $('#sigPreview').innerHTML = sigImg ? `<img src="${sigImg}">` : 'No signature image';
   $('#sealPreview').innerHTML = sealImg ? `<img src="${sealImg}">` : 'No seal';
 }
-renderImgs();
+function renderLetterhead() {
+  const lh = firmOf().letterhead, st = $('#lhStatus');
+  if (lh) { st.className = 'lhstatus ok'; st.textContent = '✓ ' + (lh.name || 'Letterhead PDF') + (lh.info ? ` (${lh.info})` : ''); }
+  else { st.className = 'lhstatus'; st.textContent = 'No letterhead. Certificates use a plain typed heading.'; }
+  $('#lhTop').value = lh?.topMm ?? 45; $('#lhBottom').value = lh?.bottomMm ?? 25;
+  $('#lhTop').disabled = $('#lhBottom').disabled = $('#lhClear').disabled = $('#lhTest').disabled = !lh;
+}
+function renderSettings() {
+  recompute();
+  fillForm($('#meForm'), S.me);
+  fillForm($('#firmForm'), firmOf());
+  renderFirmPickers(); renderImgs(); renderLetterhead();
+  $('#firmDelete').disabled = S.firms.length <= 1;
+}
+function selectFirm(id) {
+  S.activeFirm = id; scheduleSave();
+  renderSettings(); refreshStamp();
+  if (activeTab === 'create' && generated) generate().catch((e) => setMsg($('#signMsg'), e.message, 'err'));
+}
+recompute();
+
+// ---- inputs ----
+$('#firmSelect').onchange = (e) => selectFirm(e.target.value);
+$('#meForm').oninput = $('#meForm').onchange = () => {
+  for (const el of $('#meForm').elements) if (el.name) S.me[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim();
+  recompute(); refreshStamp(); scheduleSave();
+};
+$('#firmForm').oninput = $('#firmForm').onchange = () => {
+  const f = firmOf();
+  for (const el of $('#firmForm').elements) if (el.name) f[el.name] = el.value.trim();
+  recompute(); refreshStamp(); renderFirmPickers(); scheduleSave();
+};
 
 async function processImage(file, removeWhite) {
   const url = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(file); });
@@ -148,10 +247,68 @@ async function processImage(file, removeWhite) {
   t.getContext('2d').drawImage(c, minX - pad, minY - pad, t.width, t.height, 0, 0, t.width, t.height);
   return t.toDataURL('image/png');
 }
-$('#sigInput').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; sigImg = await processImage(f, $('#removeWhite').checked); LS.set('sigImg', sigImg); renderImgs(); refreshStamp(); e.target.value = ''; };
-$('#sealInput').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; sealImg = await processImage(f, $('#removeWhite').checked); LS.set('sealImg', sealImg); renderImgs(); refreshStamp(); e.target.value = ''; };
-$('#sigClear').onclick = () => { sigImg = null; LS.del('sigImg'); renderImgs(); refreshStamp(); };
-$('#sealClear').onclick = () => { sealImg = null; LS.del('sealImg'); renderImgs(); refreshStamp(); };
+const imgChanged = () => { recompute(); renderImgs(); refreshStamp(); scheduleSave(); };
+$('#sigInput').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; S.sigImg = await processImage(f, $('#removeWhite').checked); imgChanged(); e.target.value = ''; };
+$('#sealInput').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; firmOf().sealImg = await processImage(f, $('#removeWhite').checked); imgChanged(); e.target.value = ''; };
+$('#sigClear').onclick = () => { S.sigImg = null; imgChanged(); };
+$('#sealClear').onclick = () => { firmOf().sealImg = null; imgChanged(); };
+
+// ---- letterhead ----
+$('#lhInput').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  const f = firmOf(), st = $('#lhStatus');
+  if (file.size > 10 * 1024 * 1024) { st.className = 'lhstatus'; st.textContent = 'This PDF is larger than 10 MB. Please use a smaller file.'; return; }
+  st.className = 'lhstatus'; st.textContent = 'Uploading…';
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const chk = await checkLetterhead(bytes);
+    const path = await store.putLetterhead(f.id, bytes);
+    const old = f.letterhead || {};
+    f.letterhead = { path, name: file.name, info: `${chk.wMm} × ${chk.hMm} mm${chk.pages > 1 ? ', page 1 of ' + chk.pages + ' used' : ''}`,
+      topMm: old.topMm ?? 45, bottomMm: old.bottomMm ?? 25, v: Date.now() };
+    renderLetterhead(); scheduleSave();
+    showLetterheadSample();
+  } catch (err) { renderLetterhead(); st.className = 'lhstatus'; st.textContent = 'Letterhead not saved: ' + (err.message || err); }
+};
+$('#lhClear').onclick = async () => {
+  const f = firmOf(); if (!f.letterhead) return;
+  if (!(await ask(`Remove the letterhead from ${firmLabel(f, S.firms.indexOf(f))}?`))) return;
+  try { await store.removeLetterhead(f.letterhead.path); } catch {}
+  f.letterhead = null; renderLetterhead(); scheduleSave();
+};
+const marginInput = (key) => () => {
+  const f = firmOf(); if (!f.letterhead) return;
+  const v = Math.max(0, Math.min(200, Number($(key === 'topMm' ? '#lhTop' : '#lhBottom').value) || 0));
+  f.letterhead[key] = v; scheduleSave();
+  clearTimeout(window._lhT); window._lhT = setTimeout(showLetterheadSample, 500);
+};
+$('#lhTop').oninput = marginInput('topMm');
+$('#lhBottom').oninput = marginInput('bottomMm');
+$('#lhTest').onclick = () => showLetterheadSample();
+
+async function letterheadFor(f) {
+  if (!f.letterhead) return null;
+  const bytes = await store.getLetterhead(f.letterhead.path);
+  if (!bytes) throw new Error('The letterhead file could not be found. Upload it again in Settings.');
+  return { bytes, topMm: f.letterhead.topMm, bottomMm: f.letterhead.bottomMm };
+}
+async function showLetterheadSample() {
+  const f = firmOf(); if (!f.letterhead) return;
+  try {
+    const body = Array(4).fill('This is sample text to check where the certificate wording sits on your letterhead. Adjust "Start text below" and "Stop text above" until the text clears the printed header and footer. The signature block is placed at the end, on the right.').join('\n\n');
+    const { bytes, placement } = await TEMPLATES.general.build(profile, { title: 'Sample certificate', toWhom: true, body, refNo: 'SAMPLE/001' }, await letterheadFor(f));
+    await loadPreview(bytes, placement);
+  } catch (err) { const st = $('#lhStatus'); st.className = 'lhstatus'; st.textContent = err.message || String(err); }
+}
+$('#firmDelete').onclick = async () => {
+  if (S.firms.length <= 1) return;
+  const f = firmOf(), i = S.firms.indexOf(f);
+  if (!(await ask(`Delete ${firmLabel(f, i)} and its seal and letterhead? This cannot be undone.`))) return;
+  if (f.letterhead) { try { await store.removeLetterhead(f.letterhead.path); } catch {} }
+  S.firms.splice(i, 1);
+  selectFirm(S.firms[Math.max(0, i - 1)].id);
+};
+renderSettings();
 
 // ======================= CERTIFICATE (.pfx) =======================
 let p12 = null, pfxBytes = null, pfxName = '';
@@ -421,7 +578,7 @@ let generated = null;
 async function generate() {
   const key = sel.value;
   const d = tplData[key];
-  const { bytes, placement } = await TEMPLATES[key].build(profile, d);
+  const { bytes, placement } = await TEMPLATES[key].build(profile, d, await letterheadFor(firmOf()));
   const slug = (d.entity || d.title || key).replace(/[^\w]+/g, '_').slice(0, 40);
   generated = { name: `${TEMPLATES[key].label.replace(/\W+/g, '_')}_${slug}.pdf`, bytes, placement };
   await loadPreview(bytes, placement);
