@@ -13,7 +13,8 @@ signature, and gives back the signed PDF. No signed data is stored anywhere.
 - Signature block layout: standard CA block (For <Firm> / Chartered Accountants / FRN / signature
   image + optional seal / "Digitally signed by … Date" / Name / Partner or Proprietor / M.No. /
   UDIN / Place / Date).
-- Deployment: the user deploys through **GitHub → Cloudflare Pages (Git integration)**. They declined
+- Deployment: the app is a **Cloudflare Worker with static assets** (not Pages), connected to GitHub
+  through Workers Builds. They declined
   to paste a Cloudflare API token into the session, and Node.js would not install on their Windows PC
   (MSI error 1603), so do not rely on wrangler from their PC.
 - The user prefers to be asked questions before Claude builds anything.
@@ -30,7 +31,7 @@ signature, and gives back the signed PDF. No signed data is stored anywhere.
 - `public/`: index.html and app.css. `build.mjs` bundles with esbuild into `dist/` (real app) and
   `preview/` (demo build). The pdf.js worker is copied as `pdf.worker.min.js` (a .js extension, so
   static hosts serve the right MIME type).
-- `wrangler.jsonc`: Workers static-assets config (`./dist`), in case the project is a Worker, not Pages.
+- `wrangler.jsonc`: Workers static-assets config (`./dist`). This is the live deployment config.
 
 Build: `npm ci && npm run build`. Tested: pdfsig (poppler) reports "Signature is Valid / Total
 document signed" for signed files; Playwright end-to-end tests passed.
@@ -40,23 +41,26 @@ https://claude.ai/artifact/LgUdadWUYGCSGY5L3xMvN6 (slug 9f60ab69-f26b-4898-8935-
 It was built from `preview/`.
 
 ## Current status (as of 2026-12-11)
-- Code pushed to `main` of prithiveravi/ca-sign-desk.
-- The user connected Cloudflare Pages to the repo. **`ca-sign-desk.pages.dev` returned NXDOMAIN.**
-  The cause is likely that the Pages project / domain lives in the user's *other* Cloudflare account
-  (their firm account), not the one the previous session's Cloudflare connector was logged into.
-  The real URL may also carry a suffix, or the project may be a Worker (`*.workers.dev`).
-- The user has their **own domain** in that Cloudflare account and wants the app on it.
+- **Live at https://sign.taxchennai.org** (also `ca-sign-desk.prithiveandco.workers.dev`).
+- Cloudflare account: **Prithiveandco@gmail.com's Account** (`837674f2aa38cc7041cd07b6b3d823b5`). It holds
+  the Worker `ca-sign-desk` and the zone `taxchennai.org`. The user's other account (Taxchennai8) is empty;
+  the connector sees both, so pass `account_id` explicitly.
+- Hosting: Worker with static assets (`./dist`), no bindings. `sign.taxchennai.org` is a Workers custom
+  domain (Cloudflare created the DNS record and certificate; the certificate is active).
+- Workers Builds is connected to `PrithiveRavi/ca-sign-desk`: every push to `main` runs `npm run build`
+  then `npx wrangler deploy`. No local tooling needed on the user's PC.
+- The old `ca-sign-desk.pages.dev` NXDOMAIN was because the app was never a Pages project.
+- Other records on `taxchennai.org` (apex → Pages `taxchennai-live`, www, cmareportgenerator,
+  gstintelligence) belong to other apps: do not touch them.
+- Supabase (project "PrithiveRavi's Project", ref `vgyxalpccuzlwbnhvblh`, org "PrithiveRavi's Org"):
+  the user set Site URL and Redirect URLs to `https://sign.taxchennai.org`, created their account and
+  turned off new sign-ups. In the dashboard the project shows by name, not ref; give the user direct
+  links such as `https://supabase.com/dashboard/project/vgyxalpccuzlwbnhvblh/auth/url-configuration`.
 
 ## Next steps
-1. With the Cloudflare connector (now logged into the correct account), check Pages projects and
-   Workers: find the `ca-sign-desk` project, its real URL, the latest deployment status and the
-   build log. The expected build settings are: preset None, build command `npm run build`,
-   output `dist`, branch `main`. Fix whatever failed.
-2. Ask the user which subdomain they want (e.g. `sign.<their-domain>`), then add it as a custom domain.
-3. Supabase Auth (the Supabase MCP has no auth-config tool, so guide the user through the dashboard):
-   set the Site URL and Redirect URLs to the final address; the user creates their account; then turn
-   OFF "Allow new users to sign up".
-4. Find out the user's DSC type. They were not sure. Most Indian Class 3 DSCs since 2021 are on USB
+1. The user should test the live site end to end (login, Settings, sign a PDF, check in Adobe Reader).
+   This session's network could not reach the site, so it was not checked from here.
+2. Find out the user's DSC type. They were not sure. Most Indian Class 3 DSCs since 2021 are on USB
    tokens (ePass2003, ProxKey, HYP2003, mToken), and a browser cannot use those. If it is a token,
    propose and (after asking) build a small Windows local signer helper (PKCS#11 / Windows cert store,
    localhost API that signs a hash) that the web app calls in place of the .pfx path. Until then the
